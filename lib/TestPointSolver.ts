@@ -2,6 +2,7 @@ import { BaseSolver } from "@tscircuit/solver-utils"
 import type { GraphicsObject } from "graphics-debug"
 import type { TestPointRoutingInput, RoutingTrace, Point, Wire } from "./types"
 import { getRoutingGraphics } from "./getRoutingGraphics"
+import { isSegmentClear } from "./isSegmentClear"
 
 export type TestPointRequest = {
   name: string
@@ -25,36 +26,6 @@ export type TestPointOptions = {
 export type TestPointOutput<
   T extends TestPointRoutingInput = TestPointRoutingInput,
 > = T & { testPoints: RoutedTestPoint[] }
-
-function pointSegmentDistance(p: Point, a: Point, b: Point): number {
-  const dx = b.x - a.x
-  const dy = b.y - a.y
-  const squaredLength = dx * dx + dy * dy
-  const t =
-    squaredLength === 0
-      ? 0
-      : Math.max(
-          0,
-          Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / squaredLength),
-        )
-  return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy)
-}
-
-function segmentDistance(a: Point, b: Point, c: Point, d: Point): number {
-  const cross = (p: Point, q: Point, r: Point): number =>
-    (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)
-  if (
-    cross(a, b, c) * cross(a, b, d) < 0 &&
-    cross(c, d, a) * cross(c, d, b) < 0
-  )
-    return 0
-  return Math.min(
-    pointSegmentDistance(a, c, d),
-    pointSegmentDistance(b, c, d),
-    pointSegmentDistance(c, a, b),
-    pointSegmentDistance(d, a, b),
-  )
-}
 
 /** Opt-in post-routing phase. One requested test point is placed per step.
  * Preserves all other traces and refuses to emit a partial successful result.
@@ -147,146 +118,20 @@ export class TestPointSolver<
     trace: RoutingTrace,
     checkProbeSpacing: boolean,
   ): boolean {
-    const clearance = Math.max(
-      this.options.clearance,
-      this.input.minTraceToPadEdgeClearance ?? 0,
-      this.input.minPadEdgeToPadEdgeClearance ?? 0,
-      this.input.minViaEdgeToPadEdgeClearance ?? 0,
-      this.input.minTraceToHoleEdgeClearance ?? 0,
-    )
-    const margin =
-      radius + Math.max(clearance, this.input.minBoardEdgeClearance ?? 0)
-    const bounds = this.input.bounds
-    for (const p of [a, b]) {
-      if (
-        p.x < bounds.minX + margin ||
-        p.x > bounds.maxX - margin ||
-        p.y < bounds.minY + margin ||
-        p.y > bounds.maxY - margin
-      )
-        return false
-    }
-    if (this.input.outline) {
-      const polygon = this.input.outline
-      for (const p of [a, b]) {
-        let inside = false
-        for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-          const u = polygon[i]!,
-            v = polygon[j]!
-          if (
-            u.y > p.y !== v.y > p.y &&
-            p.x < ((v.x - u.x) * (p.y - u.y)) / (v.y - u.y) + u.x
-          )
-            inside = !inside
-        }
-        if (!inside) return false
-      }
-      for (let i = 0; i < polygon.length; i++) {
-        if (
-          segmentDistance(
-            a,
-            b,
-            polygon[i]!,
-            polygon[(i + 1) % polygon.length]!,
-          ) < margin
-        )
-          return false
-      }
-    }
-    for (const obstacle of this.output.obstacles) {
-      if (!obstacle.layers.includes(layer)) continue
-      // Circumscribed AABB for rotated rectangles is intentionally conservative.
-      const angle = ((obstacle.ccwRotationDegrees ?? 0) * Math.PI) / 180
-      const halfX =
-        (Math.abs(Math.cos(angle)) * obstacle.width +
-          Math.abs(Math.sin(angle)) * obstacle.height) /
-        2
-      const halfY =
-        (Math.abs(Math.sin(angle)) * obstacle.width +
-          Math.abs(Math.cos(angle)) * obstacle.height) /
-        2
-      if (obstacle.shape === "circle") {
-        if (
-          pointSegmentDistance(obstacle.center, a, b) <
-          radius + clearance + Math.max(halfX, halfY)
-        )
-          return false
-        continue
-      }
-      const minX = obstacle.center.x - halfX,
-        maxX = obstacle.center.x + halfX
-      const minY = obstacle.center.y - halfY,
-        maxY = obstacle.center.y + halfY
-      if (
-        [a, b].some(
-          (p) => p.x >= minX && p.x <= maxX && p.y >= minY && p.y <= maxY,
-        )
-      )
-        return false
-      const corners = [
-        { x: minX, y: minY },
-        { x: maxX, y: minY },
-        { x: maxX, y: maxY },
-        { x: minX, y: maxY },
-      ]
-      for (let i = 0; i < 4; i++) {
-        if (
-          segmentDistance(a, b, corners[i]!, corners[(i + 1) % 4]!) <
-          radius + clearance
-        )
-          return false
-      }
-    }
-    for (const other of this.output.traces ?? []) {
-      for (let i = 0; i < other.route.length; i++) {
-        const p = other.route[i]!,
-          q = other.route[i + 1]
-        if (p.route_type === "via") {
-          // Through-via barrel, including intermediate layers; no via-in-pad.
-          if (
-            pointSegmentDistance(p, a, b) <
-            radius +
-              clearance +
-              (p.via_diameter ??
-                this.input.minViaPadDiameter ??
-                this.input.minViaDiameter ??
-                0.6) /
-                2
-          )
-            return false
-        }
-        if (other.pcb_trace_id === trace.pcb_trace_id) continue
-        if (
-          !q ||
-          (p.route_type !== "wire" && p.route_type !== "via") ||
-          (q.route_type !== "wire" && q.route_type !== "via")
-        )
-          continue
-        const fromLayer = p.route_type === "wire" ? p.layer : p.to_layer
-        const toLayer = q.route_type === "wire" ? q.layer : q.from_layer
-        const width = Math.max(
-          p.route_type === "wire" ? p.width : 0,
-          q.route_type === "wire" ? q.width : 0,
-          this.input.minTraceWidth,
-        )
-        if (
-          fromLayer === layer &&
-          toLayer === layer &&
-          segmentDistance(a, b, p, q) < radius + clearance + width / 2
-        )
-          return false
-      }
-    }
-    for (const pad of this.output.testPoints) {
-      if (pad.layer !== layer) continue
-      const distance = pointSegmentDistance(pad, a, b)
-      if (
-        distance < radius + pad.diameter / 2 + clearance ||
-        (checkProbeSpacing && distance < this.options.minProbeSpacing)
-      )
-        return false
-    }
-    return true
+    return isSegmentClear({
+      a,
+      b,
+      radius,
+      layer,
+      trace,
+      checkProbeSpacing,
+      clearance: this.options.clearance,
+      minProbeSpacing: this.options.minProbeSpacing,
+      input: this.input,
+      obstacles: this.output.obstacles,
+      traces: this.output.traces,
+      testPoints: this.output.testPoints,
+    })
   }
 
   override _step(): void {
