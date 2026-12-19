@@ -71,6 +71,19 @@ export class TestPointSolver<
     private options: TestPointOptions,
   ) {
     super()
+    if (!Number.isFinite(input.minTraceWidth) || input.minTraceWidth <= 0) {
+      throw new Error("minTraceWidth must be finite and positive")
+    }
+    for (const [name, value] of Object.entries({
+      minTraceToPadEdgeClearance: input.minTraceToPadEdgeClearance,
+      minPadEdgeToPadEdgeClearance: input.minPadEdgeToPadEdgeClearance,
+      minViaEdgeToPadEdgeClearance: input.minViaEdgeToPadEdgeClearance,
+      minTraceToHoleEdgeClearance: input.minTraceToHoleEdgeClearance,
+      minBoardEdgeClearance: input.minBoardEdgeClearance,
+    })) {
+      if (value !== undefined && (!Number.isFinite(value) || value < 0))
+        throw new Error(`${name} must be finite and nonnegative`)
+    }
     for (const [name, value] of Object.entries({
       clearance: options.clearance,
       minProbeSpacing: options.minProbeSpacing,
