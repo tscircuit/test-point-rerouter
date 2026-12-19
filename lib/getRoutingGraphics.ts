@@ -1,4 +1,5 @@
 import type { GraphicsObject, Line, Circle, Rect } from "graphics-debug"
+import { getRouteSegmentLayer } from "./getRouteSegmentLayer"
 import type { TestPointRoutingInput } from "./types"
 
 /** Exact board coordinates; line widths and circle radii represent copper dimensions. */
@@ -62,9 +63,8 @@ export function getRoutingGraphics(
         (q.route_type !== "wire" && q.route_type !== "via")
       )
         continue
-      const from = p.route_type === "wire" ? p.layer : p.to_layer
-      const to = q.route_type === "wire" ? q.layer : q.from_layer
-      if (from !== to) continue
+      const segmentLayer = getRouteSegmentLayer(p, q)
+      if (!segmentLayer) continue
       const width = Math.max(
         p.route_type === "wire" ? p.width : 0,
         q.route_type === "wire" ? q.width : 0,
@@ -72,10 +72,10 @@ export function getRoutingGraphics(
       )
       lines.push({
         points: [p, q],
-        strokeColor: color(from),
+        strokeColor: color(segmentLayer),
         strokeWidth: width,
-        layer: layerName(from),
-        ...(from === "top" ? {} : { strokeDash: "0.2 0.15" }),
+        layer: layerName(segmentLayer),
+        ...(segmentLayer === "top" ? {} : { strokeDash: "0.2 0.15" }),
       })
     }
   }

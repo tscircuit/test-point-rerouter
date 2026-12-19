@@ -1,6 +1,7 @@
 import { BaseSolver } from "@tscircuit/solver-utils"
 import type { GraphicsObject } from "graphics-debug"
 import type { TestPointRoutingInput, RoutingTrace, Point, Wire } from "./types"
+import { getRouteSegmentLayer } from "./getRouteSegmentLayer"
 import { getRoutingGraphics } from "./getRoutingGraphics"
 
 export type TestPointRequest = {
@@ -262,16 +263,14 @@ export class TestPointSolver<
           (q.route_type !== "wire" && q.route_type !== "via")
         )
           continue
-        const fromLayer = p.route_type === "wire" ? p.layer : p.to_layer
-        const toLayer = q.route_type === "wire" ? q.layer : q.from_layer
+        const segmentLayer = getRouteSegmentLayer(p, q)
         const width = Math.max(
           p.route_type === "wire" ? p.width : 0,
           q.route_type === "wire" ? q.width : 0,
           this.input.minTraceWidth,
         )
         if (
-          fromLayer === layer &&
-          toLayer === layer &&
+          segmentLayer === layer &&
           segmentDistance(a, b, p, q) < radius + clearance + width / 2
         )
           return false
