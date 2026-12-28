@@ -85,6 +85,23 @@ export class TestPointSolver<
     ) {
       throw new Error("sampleStep must be finite and positive")
     }
+    // The routing input carries its own numbers. A NaN here is not caught by
+    // the comparisons that use it - every distance test against NaN is false -
+    // so an invalid width or clearance would silently accept an overlap.
+    for (const [name, value] of Object.entries({
+      minTraceWidth: input.minTraceWidth,
+      minBoardEdgeClearance: input.minBoardEdgeClearance,
+      minTraceToPadEdgeClearance: input.minTraceToPadEdgeClearance,
+      minPadEdgeToPadEdgeClearance: input.minPadEdgeToPadEdgeClearance,
+      minViaEdgeToPadEdgeClearance: input.minViaEdgeToPadEdgeClearance,
+      minTraceToHoleEdgeClearance: input.minTraceToHoleEdgeClearance,
+      minViaPadDiameter: input.minViaPadDiameter,
+      minViaDiameter: input.minViaDiameter,
+    })) {
+      if (value === undefined) continue
+      if (!Number.isFinite(value) || value < 0)
+        throw new Error(`${name} must be finite and nonnegative`)
+    }
     if (
       new Set(options.requests.map((r) => r.name)).size !==
       options.requests.length
